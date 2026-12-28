@@ -79,5 +79,25 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 </plist>
 EOF
 
-codesign --force --deep --sign - "${APP_DIR}"
+DEFAULT_SIGNING_IDENTITY="PivotDesk Signing"
+SIGN_IDENTITY="${CODESIGN_IDENTITY:-}"
+
+if [[ -z "${SIGN_IDENTITY}" ]]; then
+    if security find-identity -v -p codesigning 2>/dev/null | grep -Fq "\"${DEFAULT_SIGNING_IDENTITY}\""; then
+        SIGN_IDENTITY="${DEFAULT_SIGNING_IDENTITY}"
+    elif security find-identity -p codesigning 2>/dev/null | grep -Fq "\"${DEFAULT_SIGNING_IDENTITY}\""; then
+        SIGN_IDENTITY="${DEFAULT_SIGNING_IDENTITY}"
+        echo "Warning: '${DEFAULT_SIGNING_IDENTITY}' found in Keychain but is not marked as trusted (Always Trust)." >&2
+    else
+        SIGN_IDENTITY="-"
+    fi
+fi
+
+if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+    echo "Signing ${APP_DIR} with ad-hoc identity (-)"
+else
+    echo "Signing ${APP_DIR} with identity: ${SIGN_IDENTITY}"
+fi
+
+codesign --force --deep --sign "${SIGN_IDENTITY}" "${APP_DIR}"
 echo "Packaged ${APP_DIR}"
