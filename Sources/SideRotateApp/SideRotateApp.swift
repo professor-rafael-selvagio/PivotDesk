@@ -58,9 +58,7 @@ struct SideRotateApp: App {
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Verificar Atualizações…") {
-                    Task {
-                        await viewModel.checkForUpdates()
-                    }
+                    viewModel.openUpdateModal(triggerCheck: true)
                 }
             }
             CommandGroup(after: .toolbar) {

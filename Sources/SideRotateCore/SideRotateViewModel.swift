@@ -34,6 +34,7 @@ public final class SideRotateViewModel: ObservableObject {
     @Published public var errorMessage: String?
     @Published public var errorDetails: String?
     @Published public var updateStatus: UpdateStatus = .idle
+    @Published public var isShowingUpdateSheet: Bool = false
 
     public var appVersionText: String {
         "v\(UpdateManager.currentAppVersion())"
@@ -382,6 +383,20 @@ public final class SideRotateViewModel: ObservableObject {
         coordinator.virtualDisplayManager.destroyDisplay()
     }
 
+    /// Opens the native SwiftUI updates modal and optionally triggers a fresh check.
+    public func openUpdateModal(triggerCheck: Bool = true) {
+        isShowingUpdateSheet = true
+        guard triggerCheck else { return }
+        switch updateStatus {
+        case .checking, .downloading, .installing, .updateAvailable:
+            return
+        case .idle, .upToDate, .failed:
+            Task { @MainActor in
+                await self.checkForUpdates(silent: false)
+            }
+        }
+    }
+
     /// Performs a single silent update check when the app launches.
     public func performInitialUpdateCheckIfNeeded() async {
         guard !hasPerformedInitialUpdateCheck else { return }
@@ -404,59 +419,14 @@ public final class SideRotateViewModel: ObservableObject {
         }
 
         updateStatus = result
-        if case .updateAvailable(let release) = result {
-            showUpdateAvailableDialog(for: release)
-        }
     }
 
-    /// Shows a native macOS dialog with release notes and update actions for an available update.
+    /// Shows the updates modal focused on the available update.
     public func showUpdateAvailableDialog(for release: ReleaseInfo? = nil) {
-        guard let targetRelease = release ?? availableUpdate else { return }
-
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "Nova versão disponível: PivotDesk \(targetRelease.tagName)"
-        alert.informativeText = """
-        Versão atual: \(appVersionText) → Nova versão: \(targetRelease.tagName)
-
-        Obs.: como o PivotDesk usa assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela caso o macOS solicite.
-        """
-
-        let notes = targetRelease.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
-        scrollView.hasVerticalScroller = true
-        scrollView.borderType = .bezelBorder
-
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 405, height: 140))
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.font = NSFont.systemFont(ofSize: 12)
-        textView.string = notes.isEmpty ? "Melhorias de desempenho, estabilidade e correções." : notes
-        textView.autoresizingMask = [.width]
-        scrollView.documentView = textView
-        alert.accessoryView = scrollView
-
-        alert.addButton(withTitle: "Atualizar Agora")
-        alert.addButton(withTitle: "Ver no GitHub")
-        alert.addButton(withTitle: "Agora Não")
-
-        let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            guard let self else { return }
-            if response == .alertFirstButtonReturn {
-                Task { @MainActor in
-                    await self.installAvailableUpdate()
-                }
-            } else if response == .alertSecondButtonReturn {
-                NSWorkspace.shared.open(targetRelease.htmlURL)
-            }
+        if let release {
+            updateStatus = .updateAvailable(release)
         }
-
-        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
-            alert.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
-        } else {
-            let response = alert.runModal()
-            handleResponse(response)
-        }
+        isShowingUpdateSheet = true
     }
 
     /// Downloads, verifies SHA-256, confirms relaunch, and installs the currently available update.

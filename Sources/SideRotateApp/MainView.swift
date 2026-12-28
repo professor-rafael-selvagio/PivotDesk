@@ -38,21 +38,25 @@ public struct MainView: View {
                 .padding(.vertical, 12)
         }
         .frame(width: 460)
+        .sheet(isPresented: $viewModel.isShowingUpdateSheet) {
+            UpdateSheetView(viewModel: viewModel)
+        }
         .toolbar {
-            if viewModel.availableUpdate != nil {
-                ToolbarItem(placement: .automatic) {
-                    Button {
-                        viewModel.showUpdateAvailableDialog()
-                    } label: {
-                        HStack(spacing: 4) {
+            ToolbarItem(placement: .automatic) {
+                Button {
+                    viewModel.openUpdateModal()
+                } label: {
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: viewModel.availableUpdate != nil ? "arrow.down.circle" : "checkmark.seal")
+                        if viewModel.availableUpdate != nil {
                             Circle()
                                 .fill(Color.accentColor)
                                 .frame(width: 7, height: 7)
-                            Image(systemName: "arrow.down.circle")
+                                .offset(x: 3, y: -2)
                         }
                     }
-                    .help("Nova atualização disponível — clique para ver detalhes")
                 }
+                .help(viewModel.availableUpdate != nil ? "Nova atualização disponível" : "Verificar atualizações")
             }
             ToolbarItem(placement: .automatic) {
                 statusBadge
@@ -309,9 +313,7 @@ public struct MainView: View {
                 switch viewModel.updateStatus {
                 case .idle:
                     Button("Verificar…") {
-                        Task {
-                            await viewModel.checkForUpdates()
-                        }
+                        viewModel.openUpdateModal()
                     }
                     .controlSize(.small)
                 case .checking:
@@ -326,9 +328,7 @@ public struct MainView: View {
                         Text("Atualizado")
                             .foregroundStyle(.green)
                         Button("Verificar") {
-                            Task {
-                                await viewModel.checkForUpdates()
-                            }
+                            viewModel.openUpdateModal()
                         }
                         .controlSize(.small)
                     }
@@ -339,14 +339,8 @@ public struct MainView: View {
                             .frame(width: 7, height: 7)
                         Text("v\(release.version.stringValue) disponível")
                             .foregroundStyle(Color.accentColor)
-                        Button("Detalhes…") {
-                            viewModel.showUpdateAvailableDialog(for: release)
-                        }
-                        .controlSize(.small)
-                        Button("Atualizar") {
-                            Task {
-                                await viewModel.installAvailableUpdate()
-                            }
+                        Button("Atualizar…") {
+                            viewModel.openUpdateModal(triggerCheck: false)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -369,10 +363,8 @@ public struct MainView: View {
                     HStack(spacing: 6) {
                         Text("Falha ao verificar")
                             .foregroundStyle(.red)
-                        Button("Tentar") {
-                            Task {
-                                await viewModel.checkForUpdates()
-                            }
+                        Button("Detalhes…") {
+                            viewModel.openUpdateModal()
                         }
                         .controlSize(.small)
                     }
