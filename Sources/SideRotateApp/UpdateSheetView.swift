@@ -20,16 +20,16 @@ public struct UpdateSheetView: View {
             contentSection
                 .padding(.horizontal, 20)
 
-            Spacer(minLength: 16)
+            Spacer(minLength: 12)
 
             Divider()
 
             footerSection
                 .padding(.horizontal, 20)
-                .padding(.vertical, 12)
+                .padding(.vertical, 14)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 460)
-        .frame(minHeight: 280)
+        .frame(width: 480, height: 380)
     }
 
     // MARK: - Header
