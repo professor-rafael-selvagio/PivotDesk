@@ -3,6 +3,13 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+APP_VERSION="1.0.0"
+BUILD_NUMBER="1"
+if [[ -f "version.env" ]]; then
+    # shellcheck source=/dev/null
+    source "version.env"
+fi
+
 if [[ ! -f "Assets/AppIcon.icns" ]]; then
     bash Scripts/build_icon.sh
 fi
@@ -39,7 +46,7 @@ chmod +x "${MACOS_DIR}/PivotDesk"
 
 cp "Assets/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 
-cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
+cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -57,9 +64,11 @@ cat > "${CONTENTS_DIR}/Info.plist" <<'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>${BUILD_NUMBER}</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>© 2026 Rafael Selvagio</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>

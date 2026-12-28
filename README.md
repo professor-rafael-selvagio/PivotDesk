@@ -1,5 +1,7 @@
 # PivotDesk — Segunda tela vertical para macOS via Apple Sidecar
 
+**Autor:** Rafael Selvagio
+
 O **PivotDesk** permite utilizar um iPad conectado pelo Apple Sidecar como segunda tela em orientação retrato (`90°` ou `270°`) no macOS — sem substituir o Sidecar e sem modificar arquivos do sistema.
 
 ---
@@ -76,6 +78,12 @@ O projeto é organizado em três módulos principais definidos no `Package.swift
   - `SideRotateViewModel`: estado reativo, preferências e comandos da interface.
 - **`SideRotateApp`**
   - Aplicação SwiftUI/AppKit (`PivotDesk.app`) com painel de controle, checklist de prontidão e telemetria.
+
+---
+
+### Atualizações pelo App
+
+O PivotDesk verifica automaticamente por novas versões publicadas no **GitHub Releases**. Você pode conferir e instalar atualizações diretamente na seção **Sobre & Atualizações** da janela principal ou pelo menu **PivotDesk > Verificar Atualizações…**.
 
 ---
 

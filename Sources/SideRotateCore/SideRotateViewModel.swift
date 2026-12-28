@@ -7,6 +7,7 @@ import Foundation
 @MainActor
 public final class SideRotateViewModel: ObservableObject {
     public let coordinator: PipelineCoordinator
+    public let updateManager: UpdateManager
 
     @Published public var connectedDisplays: [DisplayInfo] = []
     @Published public var sidecarDisplay: DisplayInfo?
@@ -32,6 +33,11 @@ public final class SideRotateViewModel: ObservableObject {
     @Published public var hasScreenRecordingPermission: Bool = false
     @Published public var errorMessage: String?
     @Published public var errorDetails: String?
+    @Published public var updateStatus: UpdateStatus = .idle
+
+    public var appVersionText: String {
+        "v\(UpdateManager.currentAppVersion())"
+    }
 
     private var screenObserver: NSObjectProtocol?
     private var hasUserSelectedPreset = false
@@ -111,8 +117,13 @@ public final class SideRotateViewModel: ObservableObject {
         sidecarDisplay.map { VirtualDisplayPreset.nativeMatch(forSidecar: $0) }
     }
 
-    public init(coordinator: PipelineCoordinator? = nil, observeScreenChanges: Bool = true) {
+    public init(
+        coordinator: PipelineCoordinator? = nil,
+        updateManager: UpdateManager = UpdateManager(),
+        observeScreenChanges: Bool = true
+    ) {
         self.coordinator = coordinator ?? PipelineCoordinator()
+        self.updateManager = updateManager
 
         self.coordinator.onStateChange = { [weak self] newState in
             self?.pipelineState = newState
@@ -361,5 +372,33 @@ public final class SideRotateViewModel: ObservableObject {
     public func cleanupForTermination() {
         coordinator.windowManager.closeWindow()
         coordinator.virtualDisplayManager.destroyDisplay()
+    }
+
+    /// Checks GitHub Releases for a newer PivotDesk version.
+    public func checkForUpdates() async {
+        updateStatus = .checking
+        updateStatus = await updateManager.checkForUpdates()
+    }
+
+    /// Downloads and installs the currently available update, or opens the release page if no ZIP asset exists.
+    public func installAvailableUpdate() async {
+        guard case .updateAvailable(let release) = updateStatus else { return }
+
+        if release.downloadAssetURL == nil {
+            NSWorkspace.shared.open(release.htmlURL)
+            return
+        }
+
+        updateStatus = .downloading
+        do {
+            try await updateManager.downloadAndInstall(release: release) { [weak self] in
+                self?.updateStatus = .installing
+                self?.cleanupForTermination()
+            }
+        } catch {
+            updateStatus = .failed(error.localizedDescription)
+            errorMessage = error.localizedDescription
+            errorDetails = String(reflecting: error)
+        }
     }
 }

@@ -53,6 +53,13 @@ struct SideRotateApp: App {
         .windowResizability(.contentSize)
         .defaultSize(width: 460, height: 590)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Verificar Atualizações…") {
+                    Task {
+                        await viewModel.checkForUpdates()
+                    }
+                }
+            }
             CommandGroup(after: .toolbar) {
                 Button("Atualizar Telas") {
                     viewModel.refreshDisplays()

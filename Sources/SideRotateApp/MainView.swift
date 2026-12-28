@@ -20,6 +20,7 @@ public struct MainView: View {
                 connectionSection
                 verticalDisplaySection
                 activitySection
+                aboutAndUpdatesSection
             }
             .formStyle(.grouped)
             .scrollDisabled(true)
@@ -279,6 +280,82 @@ public struct MainView: View {
                 metricColumn(title: "GPU", value: String(format: "%.1f ms", viewModel.renderLatencyMs))
             }
             .padding(.vertical, 2)
+        }
+    }
+
+    private var aboutAndUpdatesSection: some View {
+        Section("Sobre & Atualizações") {
+            LabeledContent("Autor") {
+                Text("Rafael Selvagio")
+                    .foregroundStyle(.secondary)
+            }
+
+            LabeledContent("Versão \(viewModel.appVersionText)") {
+                switch viewModel.updateStatus {
+                case .idle:
+                    Button("Verificar…") {
+                        Task {
+                            await viewModel.checkForUpdates()
+                        }
+                    }
+                    .controlSize(.small)
+                case .checking:
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Verificando…")
+                            .foregroundStyle(.secondary)
+                    }
+                case .upToDate:
+                    HStack(spacing: 6) {
+                        Text("Atualizado")
+                            .foregroundStyle(.green)
+                        Button("Verificar") {
+                            Task {
+                                await viewModel.checkForUpdates()
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                case .updateAvailable(let release):
+                    HStack(spacing: 6) {
+                        Text("v\(release.version.stringValue) disponível")
+                            .foregroundStyle(Color.accentColor)
+                        Button("Atualizar") {
+                            Task {
+                                await viewModel.installAvailableUpdate()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                case .downloading:
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Baixando…")
+                            .foregroundStyle(.secondary)
+                    }
+                case .installing:
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Instalando…")
+                            .foregroundStyle(.secondary)
+                    }
+                case .failed:
+                    HStack(spacing: 6) {
+                        Text("Falha ao verificar")
+                            .foregroundStyle(.red)
+                        Button("Tentar") {
+                            Task {
+                                await viewModel.checkForUpdates()
+                            }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+            }
         }
     }
 
