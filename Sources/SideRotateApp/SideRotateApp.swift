@@ -47,6 +47,9 @@ struct SideRotateApp: App {
             MainView(viewModel: viewModel)
                 .onAppear {
                     appDelegate.viewModel = viewModel
+                    Task {
+                        await viewModel.performInitialUpdateCheckIfNeeded()
+                    }
                 }
         }
         .windowStyle(.titleBar)

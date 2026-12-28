@@ -39,6 +39,21 @@ public struct MainView: View {
         }
         .frame(width: 460)
         .toolbar {
+            if viewModel.availableUpdate != nil {
+                ToolbarItem(placement: .automatic) {
+                    Button {
+                        viewModel.showUpdateAvailableDialog()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 7, height: 7)
+                            Image(systemName: "arrow.down.circle")
+                        }
+                    }
+                    .help("Nova atualização disponível — clique para ver detalhes")
+                }
+            }
             ToolbarItem(placement: .automatic) {
                 statusBadge
             }
@@ -319,8 +334,15 @@ public struct MainView: View {
                     }
                 case .updateAvailable(let release):
                     HStack(spacing: 6) {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 7, height: 7)
                         Text("v\(release.version.stringValue) disponível")
                             .foregroundStyle(Color.accentColor)
+                        Button("Detalhes…") {
+                            viewModel.showUpdateAvailableDialog(for: release)
+                        }
+                        .controlSize(.small)
                         Button("Atualizar") {
                             Task {
                                 await viewModel.installAvailableUpdate()
@@ -355,6 +377,12 @@ public struct MainView: View {
                         .controlSize(.small)
                     }
                 }
+            }
+
+            if viewModel.availableUpdate != nil {
+                Text("Nota: por usar assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }

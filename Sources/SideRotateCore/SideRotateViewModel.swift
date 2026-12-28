@@ -39,9 +39,17 @@ public final class SideRotateViewModel: ObservableObject {
         "v\(UpdateManager.currentAppVersion())"
     }
 
+    public var availableUpdate: ReleaseInfo? {
+        if case .updateAvailable(let release) = updateStatus {
+            return release
+        }
+        return nil
+    }
+
     private var screenObserver: NSObjectProtocol?
     private var hasUserSelectedPreset = false
     private var isUpdatingPresetInternally = false
+    private var hasPerformedInitialUpdateCheck = false
 
     public var isRunning: Bool {
         if case .running = pipelineState {
@@ -374,13 +382,84 @@ public final class SideRotateViewModel: ObservableObject {
         coordinator.virtualDisplayManager.destroyDisplay()
     }
 
-    /// Checks GitHub Releases for a newer PivotDesk version.
-    public func checkForUpdates() async {
-        updateStatus = .checking
-        updateStatus = await updateManager.checkForUpdates()
+    /// Performs a single silent update check when the app launches.
+    public func performInitialUpdateCheckIfNeeded() async {
+        guard !hasPerformedInitialUpdateCheck else { return }
+        hasPerformedInitialUpdateCheck = true
+        await checkForUpdates(silent: true)
     }
 
-    /// Downloads and installs the currently available update, or opens the release page if no ZIP asset exists.
+    /// Checks GitHub Releases for a newer PivotDesk version.
+    public func checkForUpdates(silent: Bool = false) async {
+        if !silent {
+            updateStatus = .checking
+        }
+
+        let result = await updateManager.checkForUpdates()
+        if silent {
+            if case .updateAvailable = result {
+                updateStatus = result
+            }
+            return
+        }
+
+        updateStatus = result
+        if case .updateAvailable(let release) = result {
+            showUpdateAvailableDialog(for: release)
+        }
+    }
+
+    /// Shows a native macOS dialog with release notes and update actions for an available update.
+    public func showUpdateAvailableDialog(for release: ReleaseInfo? = nil) {
+        guard let targetRelease = release ?? availableUpdate else { return }
+
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Nova versão disponível: PivotDesk \(targetRelease.tagName)"
+        alert.informativeText = """
+        Versão atual: \(appVersionText) → Nova versão: \(targetRelease.tagName)
+
+        Obs.: como o PivotDesk usa assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela caso o macOS solicite.
+        """
+
+        let notes = targetRelease.releaseNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 420, height: 140))
+        scrollView.hasVerticalScroller = true
+        scrollView.borderType = .bezelBorder
+
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 405, height: 140))
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.font = NSFont.systemFont(ofSize: 12)
+        textView.string = notes.isEmpty ? "Melhorias de desempenho, estabilidade e correções." : notes
+        textView.autoresizingMask = [.width]
+        scrollView.documentView = textView
+        alert.accessoryView = scrollView
+
+        alert.addButton(withTitle: "Atualizar Agora")
+        alert.addButton(withTitle: "Ver no GitHub")
+        alert.addButton(withTitle: "Agora Não")
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard let self else { return }
+            if response == .alertFirstButtonReturn {
+                Task { @MainActor in
+                    await self.installAvailableUpdate()
+                }
+            } else if response == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(targetRelease.htmlURL)
+            }
+        }
+
+        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+            alert.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
+        } else {
+            let response = alert.runModal()
+            handleResponse(response)
+        }
+    }
+
+    /// Downloads, verifies SHA-256, confirms relaunch, and installs the currently available update.
     public func installAvailableUpdate() async {
         guard case .updateAvailable(let release) = updateStatus else { return }
 
@@ -391,14 +470,43 @@ public final class SideRotateViewModel: ObservableObject {
 
         updateStatus = .downloading
         do {
-            try await updateManager.downloadAndInstall(release: release) { [weak self] in
-                self?.updateStatus = .installing
-                self?.cleanupForTermination()
+            try await updateManager.downloadAndInstall(
+                release: release,
+                confirmRelaunch: { [weak self] in
+                    self?.confirmUpdateRelaunch(for: release) ?? true
+                },
+                beforeTerminate: { [weak self] in
+                    self?.updateStatus = .installing
+                    self?.cleanupForTermination()
+                }
+            )
+            // If the user cancelled the relaunch prompt, restore .updateAvailable state.
+            if case .downloading = updateStatus {
+                updateStatus = .updateAvailable(release)
             }
         } catch {
             updateStatus = .failed(error.localizedDescription)
             errorMessage = error.localizedDescription
-            errorDetails = String(reflecting: error)
+            errorDetails = buildErrorDetails(for: error)
         }
+    }
+
+    private func confirmUpdateRelaunch(for release: ReleaseInfo) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        alert.messageText = "Pronto para instalar o PivotDesk \(release.tagName)"
+        let integrityLine = release.sha256AssetURL != nil
+            ? "Integridade SHA-256 verificada com sucesso."
+            : "Arquivo baixado com sucesso."
+        alert.informativeText = """
+        \(integrityLine)
+
+        Deseja fechar e reabrir o PivotDesk agora para concluir a atualização?
+
+        Obs.: como o aplicativo usa assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela em Ajustes do Sistema caso o macOS solicite.
+        """
+        alert.addButton(withTitle: "Fechar e Reabrir Agora")
+        alert.addButton(withTitle: "Agora Não")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }

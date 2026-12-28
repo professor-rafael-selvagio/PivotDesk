@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 /// Semantic version representation for PivotDesk releases.
@@ -65,6 +66,7 @@ public struct ReleaseInfo: Equatable, Sendable {
     public let htmlURL: URL
     public let downloadAssetURL: URL?
     public let assetName: String?
+    public let sha256AssetURL: URL?
 
     public init(
         tagName: String,
@@ -72,7 +74,8 @@ public struct ReleaseInfo: Equatable, Sendable {
         releaseNotes: String,
         htmlURL: URL,
         downloadAssetURL: URL?,
-        assetName: String?
+        assetName: String?,
+        sha256AssetURL: URL? = nil
     ) {
         self.tagName = tagName
         self.version = version
@@ -80,6 +83,7 @@ public struct ReleaseInfo: Equatable, Sendable {
         self.htmlURL = htmlURL
         self.downloadAssetURL = downloadAssetURL
         self.assetName = assetName
+        self.sha256AssetURL = sha256AssetURL
     }
 }
 
@@ -98,19 +102,22 @@ public enum UpdateStatus: Equatable, Sendable {
 public enum UpdateError: Error, LocalizedError, Equatable {
     case invalidResponse
     case missingAsset
+    case checksumMismatch(expected: String, actual: String)
     case extractionFailed(String)
     case appBundleNotFoundInArchive
 
     public var errorDescription: String? {
         switch self {
         case .invalidResponse:
-            return "Invalid response from GitHub Releases API."
+            return "Resposta inválida da API do GitHub Releases."
         case .missingAsset:
-            return "No downloadable ZIP asset was found for this release."
+            return "Nenhum pacote ZIP encontrado para esta versão."
+        case .checksumMismatch(let expected, let actual):
+            return "Falha na verificação de integridade SHA-256 da atualização. O arquivo baixado pode estar corrompido (esperado: \(expected.prefix(12))…, obtido: \(actual.prefix(12))…)."
         case .extractionFailed(let details):
-            return "Failed to extract update archive: \(details)"
+            return "Falha ao extrair o pacote de atualização: \(details)"
         case .appBundleNotFoundInArchive:
-            return "Application bundle was not found in the downloaded archive."
+            return "O pacote PivotDesk.app não foi encontrado no arquivo baixado."
         }
     }
 }
@@ -168,16 +175,27 @@ public final class UpdateManager: @unchecked Sendable {
             throw UpdateError.invalidResponse
         }
 
-        let zipAssets = (payload.assets ?? []).compactMap { asset -> (name: String, url: URL)? in
-            guard asset.name.lowercased().hasSuffix(".zip"),
-                  let url = URL(string: asset.browserDownloadURL) else {
+        let allAssets = (payload.assets ?? []).compactMap { asset -> (name: String, url: URL)? in
+            guard let url = URL(string: asset.browserDownloadURL) else {
                 return nil
             }
             return (asset.name, url)
         }
 
+        let zipAssets = allAssets.filter { $0.name.lowercased().hasSuffix(".zip") }
         let chosenAsset = zipAssets.first(where: { $0.name.localizedCaseInsensitiveContains("PivotDesk") })
             ?? zipAssets.first
+
+        let shaAssets = allAssets.filter { $0.name.lowercased().hasSuffix(".sha256") }
+        let chosenSHA: URL?
+        if let zipName = chosenAsset?.name {
+            chosenSHA = shaAssets.first(where: { $0.name.caseInsensitiveCompare("\(zipName).sha256") == .orderedSame })?.url
+                ?? shaAssets.first(where: { $0.name.lowercased().hasSuffix(".zip.sha256") && $0.name.localizedCaseInsensitiveContains("PivotDesk") })?.url
+                ?? shaAssets.first?.url
+        } else {
+            chosenSHA = shaAssets.first(where: { $0.name.lowercased().hasSuffix(".zip.sha256") && $0.name.localizedCaseInsensitiveContains("PivotDesk") })?.url
+                ?? shaAssets.first?.url
+        }
 
         return ReleaseInfo(
             tagName: payload.tagName,
@@ -185,15 +203,62 @@ public final class UpdateManager: @unchecked Sendable {
             releaseNotes: payload.body ?? "",
             htmlURL: htmlURL,
             downloadAssetURL: chosenAsset?.url,
-            assetName: chosenAsset?.name
+            assetName: chosenAsset?.name,
+            sha256AssetURL: chosenSHA
         )
+    }
+
+    /// Extracts the first 64-character hexadecimal SHA-256 token from `shasum` output or raw checksum text.
+    public static func parseSHA256Checksum(_ text: String) -> String? {
+        let tokens = text.components(separatedBy: CharacterSet.whitespacesAndNewlines)
+        for token in tokens {
+            let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.count == 64 else { continue }
+            let isHex = trimmed.unicodeScalars.allSatisfy { scalar in
+                (scalar.value >= 48 && scalar.value <= 57) || // 0-9
+                (scalar.value >= 65 && scalar.value <= 70) || // A-F
+                (scalar.value >= 97 && scalar.value <= 102)   // a-f
+            }
+            if isHex {
+                return trimmed.lowercased()
+            }
+        }
+        return nil
+    }
+
+    /// Computes the lowercase hex SHA-256 digest of a file in streaming 64 KB chunks.
+    public static func computeSHA256(of fileURL: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        let chunkSize = 65_536
+        while true {
+            let chunk = try handle.read(upToCount: chunkSize) ?? Data()
+            if chunk.isEmpty {
+                break
+            }
+            hasher.update(data: chunk)
+        }
+
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Verifies that `fileURL` matches the provided SHA-256 hex string (or `shasum` line).
+    public static func verifySHA256(of fileURL: URL, expectedHex: String) throws -> Bool {
+        guard let normalizedExpected = parseSHA256Checksum(expectedHex) else {
+            return false
+        }
+        let actual = try computeSHA256(of: fileURL)
+        return actual == normalizedExpected
     }
 
     /// Queries the latest GitHub Release and compares it against the current version.
     public func checkForUpdates(currentVersion: String? = nil) async -> UpdateStatus {
         let currentVerString = currentVersion ?? Self.currentAppVersion()
         guard let currentVer = AppVersion(string: currentVerString) else {
-            return .failed("Invalid current version: \(currentVerString)")
+            return .failed("Versão atual inválida: \(currentVerString)")
         }
 
         guard let url = URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest") else {
@@ -228,8 +293,12 @@ public final class UpdateManager: @unchecked Sendable {
         }
     }
 
-    /// Downloads the release ZIP, extracts it, schedules an in-place replacement script, and terminates the app.
-    public func downloadAndInstall(release: ReleaseInfo, beforeTerminate: @MainActor () -> Void) async throws {
+    /// Downloads the release ZIP, validates SHA-256 when provided, extracts it, asks for relaunch confirmation, and schedules replacement.
+    public func downloadAndInstall(
+        release: ReleaseInfo,
+        confirmRelaunch: @MainActor () -> Bool = { true },
+        beforeTerminate: @MainActor () -> Void
+    ) async throws {
         guard let assetURL = release.downloadAssetURL else {
             throw UpdateError.missingAsset
         }
@@ -249,6 +318,24 @@ public final class UpdateManager: @unchecked Sendable {
         }
 
         try fileManager.moveItem(at: downloadedURL, to: tempZipURL)
+
+        // Verify SHA-256 before extracting if a checksum asset was published.
+        if let shaURL = release.sha256AssetURL {
+            let (shaData, shaResponse) = try await URLSession.shared.data(from: shaURL)
+            if let httpSha = shaResponse as? HTTPURLResponse,
+               !(200...299).contains(httpSha.statusCode) {
+                try? fileManager.removeItem(at: tempZipURL)
+                throw UpdateError.invalidResponse
+            }
+            let shaText = String(data: shaData, encoding: .utf8) ?? ""
+            let expectedHex = Self.parseSHA256Checksum(shaText)
+            let actualHex = try Self.computeSHA256(of: tempZipURL)
+            guard let expectedHex, actualHex == expectedHex else {
+                try? fileManager.removeItem(at: tempZipURL)
+                throw UpdateError.checksumMismatch(expected: expectedHex ?? "inválido", actual: actualHex)
+            }
+        }
+
         try fileManager.createDirectory(at: extractDirURL, withIntermediateDirectories: true)
 
         let dittoProcess = Process()
@@ -263,11 +350,24 @@ public final class UpdateManager: @unchecked Sendable {
         if dittoProcess.terminationStatus != 0 {
             let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
             let errorText = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(dittoProcess.terminationStatus)"
+            try? fileManager.removeItem(at: tempZipURL)
+            try? fileManager.removeItem(at: extractDirURL)
             throw UpdateError.extractionFailed(errorText)
         }
 
         guard let extractedAppURL = Self.findAppBundle(in: extractDirURL) else {
+            try? fileManager.removeItem(at: tempZipURL)
+            try? fileManager.removeItem(at: extractDirURL)
             throw UpdateError.appBundleNotFoundInArchive
+        }
+
+        let shouldRelaunch = await MainActor.run {
+            confirmRelaunch()
+        }
+        guard shouldRelaunch else {
+            try? fileManager.removeItem(at: tempZipURL)
+            try? fileManager.removeItem(at: extractDirURL)
+            return
         }
 
         let targetURL: URL
@@ -284,8 +384,9 @@ public final class UpdateManager: @unchecked Sendable {
             sleep 0.2
         done
         rm -rf "\(targetURL.path)" && /usr/bin/ditto "\(extractedAppURL.path)" "\(targetURL.path)"
+        /usr/bin/xattr -cr "\(targetURL.path)" 2>/dev/null || true
+        rm -rf "\(tempZipURL.path)" "\(extractDirURL.path)" /tmp/PivotDesk-update-*
         open "\(targetURL.path)"
-        rm -rf /tmp/PivotDesk-update-*
         """
 
         try scriptContent.write(to: scriptURL, atomically: true, encoding: .utf8)
