@@ -388,7 +388,7 @@ public final class SideRotateViewModel: ObservableObject {
         isShowingUpdateSheet = true
         guard triggerCheck else { return }
         switch updateStatus {
-        case .checking, .downloading, .installing, .updateAvailable:
+        case .checking, .downloading, .readyToInstall, .installing, .updateAvailable:
             return
         case .idle, .upToDate, .failed:
             Task { @MainActor in
@@ -429,7 +429,7 @@ public final class SideRotateViewModel: ObservableObject {
         isShowingUpdateSheet = true
     }
 
-    /// Downloads, verifies SHA-256, confirms relaunch, and installs the currently available update.
+    /// Downloads, verifies SHA-256, and extracts the currently available update for inline confirmation.
     public func installAvailableUpdate() async {
         guard case .updateAvailable(let release) = updateStatus else { return }
 
@@ -440,19 +440,23 @@ public final class SideRotateViewModel: ObservableObject {
 
         updateStatus = .downloading
         do {
-            try await updateManager.downloadAndInstall(
-                release: release,
-                confirmRelaunch: { [weak self] in
-                    self?.confirmUpdateRelaunch(for: release) ?? true
-                },
-                beforeTerminate: { [weak self] in
-                    self?.updateStatus = .installing
-                    self?.cleanupForTermination()
-                }
-            )
-            // If the user cancelled the relaunch prompt, restore .updateAvailable state.
-            if case .downloading = updateStatus {
-                updateStatus = .updateAvailable(release)
+            let extractedAppURL = try await updateManager.prepareUpdate(release: release)
+            updateStatus = .readyToInstall(release, extractedAppURL: extractedAppURL)
+        } catch {
+            updateStatus = .failed(error.localizedDescription)
+            errorMessage = error.localizedDescription
+            errorDetails = buildErrorDetails(for: error)
+        }
+    }
+
+    /// Applies the prepared update and relaunches PivotDesk after closing the virtual display cleanly.
+    public func confirmAndApplyPreparedUpdate() async {
+        guard case .readyToInstall(_, let extractedAppURL) = updateStatus else { return }
+
+        updateStatus = .installing
+        do {
+            try await updateManager.applyPreparedUpdate(extractedAppURL: extractedAppURL) { [weak self] in
+                self?.cleanupForTermination()
             }
         } catch {
             updateStatus = .failed(error.localizedDescription)
@@ -461,22 +465,10 @@ public final class SideRotateViewModel: ObservableObject {
         }
     }
 
-    private func confirmUpdateRelaunch(for release: ReleaseInfo) -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-        alert.messageText = "Pronto para instalar o PivotDesk \(release.tagName)"
-        let integrityLine = release.sha256AssetURL != nil
-            ? "Integridade SHA-256 verificada com sucesso."
-            : "Arquivo baixado com sucesso."
-        alert.informativeText = """
-        \(integrityLine)
-
-        Deseja fechar e reabrir o PivotDesk agora para concluir a atualização?
-
-        Obs.: como o aplicativo usa assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela em Ajustes do Sistema caso o macOS solicite.
-        """
-        alert.addButton(withTitle: "Fechar e Reabrir Agora")
-        alert.addButton(withTitle: "Agora Não")
-        return alert.runModal() == .alertFirstButtonReturn
+    /// Cancels a prepared update, cleans temporary files, and returns to `.updateAvailable`.
+    public func cancelPreparedUpdate() {
+        guard case .readyToInstall(let release, _) = updateStatus else { return }
+        updateManager.cleanupTemporaryFiles()
+        updateStatus = .updateAvailable(release)
     }
 }

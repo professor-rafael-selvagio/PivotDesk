@@ -55,7 +55,7 @@ public struct UpdateSheetView: View {
     @ViewBuilder
     private var headerIcon: some View {
         switch viewModel.updateStatus {
-        case .upToDate:
+        case .upToDate, .readyToInstall:
             Image(systemName: "checkmark.seal.fill")
                 .font(.system(size: 30))
                 .foregroundStyle(.green)
@@ -168,6 +168,20 @@ public struct UpdateSheetView: View {
             .padding(12)
             .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
+        case .readyToInstall(let release, _):
+            VStack(alignment: .leading, spacing: 10) {
+                statusCard(
+                    icon: "checkmark.circle.fill",
+                    iconColor: .green,
+                    text: "PivotDesk \(release.tagName) baixado e verificado (SHA-256)! Deseja fechar e reabrir o PivotDesk agora para concluir a instalação?",
+                    tint: .green
+                )
+
+                Text("Obs.: como o PivotDesk usa assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela em Ajustes do Sistema caso o macOS solicite.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
         case .installing:
             HStack(spacing: 10) {
                 ProgressView()
@@ -218,39 +232,57 @@ public struct UpdateSheetView: View {
         switch viewModel.updateStatus {
         case .checking, .downloading, .installing:
             return true
-        case .idle, .upToDate, .updateAvailable, .failed:
+        case .idle, .upToDate, .updateAvailable, .readyToInstall, .failed:
             return false
         }
     }
 
     private var footerSection: some View {
         HStack(spacing: 8) {
-            if case .updateAvailable = viewModel.updateStatus {
+            if case .readyToInstall = viewModel.updateStatus {
                 Button {
                     Task {
-                        await viewModel.installAvailableUpdate()
+                        await viewModel.confirmAndApplyPreparedUpdate()
                     }
                 } label: {
-                    Label("Atualizar Agora", systemImage: "arrow.down.circle.fill")
+                    Label("Fechar e Reabrir Agora", systemImage: "arrow.triangle.2.circlepath.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
-            }
 
-            Button {
-                Task {
-                    await viewModel.checkForUpdates(silent: false)
+                Spacer()
+
+                Button("Agora Não") {
+                    viewModel.cancelPreparedUpdate()
                 }
-            } label: {
-                Label("Verificar Novamente", systemImage: "arrow.clockwise")
-            }
-            .disabled(isBusyUpdating)
+                .keyboardShortcut(.cancelAction)
+            } else {
+                if case .updateAvailable = viewModel.updateStatus {
+                    Button {
+                        Task {
+                            await viewModel.installAvailableUpdate()
+                        }
+                    } label: {
+                        Label("Atualizar Agora", systemImage: "arrow.down.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
 
-            Spacer()
+                Button {
+                    Task {
+                        await viewModel.checkForUpdates(silent: false)
+                    }
+                } label: {
+                    Label("Verificar Novamente", systemImage: "arrow.clockwise")
+                }
+                .disabled(isBusyUpdating)
 
-            Button("Fechar") {
-                viewModel.isShowingUpdateSheet = false
+                Spacer()
+
+                Button("Fechar") {
+                    viewModel.isShowingUpdateSheet = false
+                }
+                .keyboardShortcut(.cancelAction)
             }
-            .keyboardShortcut(.cancelAction)
         }
     }
 }

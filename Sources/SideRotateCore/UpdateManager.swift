@@ -94,6 +94,7 @@ public enum UpdateStatus: Equatable, Sendable {
     case upToDate(currentVersion: String)
     case updateAvailable(ReleaseInfo)
     case downloading
+    case readyToInstall(ReleaseInfo, extractedAppURL: URL)
     case installing
     case failed(String)
 }
@@ -293,23 +294,25 @@ public final class UpdateManager: @unchecked Sendable {
         }
     }
 
-    /// Downloads the release ZIP, validates SHA-256 when provided, extracts it, asks for relaunch confirmation, and schedules replacement.
-    public func downloadAndInstall(
-        release: ReleaseInfo,
-        confirmRelaunch: @MainActor () -> Bool = { true },
-        beforeTerminate: @MainActor () -> Void
-    ) async throws {
+    private static let tempZipURL = URL(fileURLWithPath: "/tmp/PivotDesk-update-archive.zip")
+    private static let extractDirURL = URL(fileURLWithPath: "/tmp/PivotDesk-update-extracted", isDirectory: true)
+    private static let scriptURL = URL(fileURLWithPath: "/tmp/pivotdesk-apply-update.sh")
+
+    /// Removes any temporary update archive and extracted files from `/tmp`.
+    public func cleanupTemporaryFiles() {
+        let fileManager = FileManager.default
+        try? fileManager.removeItem(at: Self.tempZipURL)
+        try? fileManager.removeItem(at: Self.extractDirURL)
+    }
+
+    /// Downloads the release ZIP, validates SHA-256 on a background thread, extracts via `ditto`, and returns the extracted `.app` URL.
+    public func prepareUpdate(release: ReleaseInfo) async throws -> URL {
         guard let assetURL = release.downloadAssetURL else {
             throw UpdateError.missingAsset
         }
 
         let fileManager = FileManager.default
-        let tempZipURL = URL(fileURLWithPath: "/tmp/PivotDesk-update-archive.zip")
-        let extractDirURL = URL(fileURLWithPath: "/tmp/PivotDesk-update-extracted", isDirectory: true)
-        let scriptURL = URL(fileURLWithPath: "/tmp/pivotdesk-apply-update.sh")
-
-        try? fileManager.removeItem(at: tempZipURL)
-        try? fileManager.removeItem(at: extractDirURL)
+        cleanupTemporaryFiles()
 
         let (downloadedURL, response) = try await URLSession.shared.download(from: assetURL)
         if let httpResponse = response as? HTTPURLResponse,
@@ -317,59 +320,68 @@ public final class UpdateManager: @unchecked Sendable {
             throw UpdateError.invalidResponse
         }
 
-        try fileManager.moveItem(at: downloadedURL, to: tempZipURL)
+        try fileManager.moveItem(at: downloadedURL, to: Self.tempZipURL)
 
-        // Verify SHA-256 before extracting if a checksum asset was published.
+        // Verify SHA-256 off the MainActor before extracting.
         if let shaURL = release.sha256AssetURL {
             let (shaData, shaResponse) = try await URLSession.shared.data(from: shaURL)
             if let httpSha = shaResponse as? HTTPURLResponse,
                !(200...299).contains(httpSha.statusCode) {
-                try? fileManager.removeItem(at: tempZipURL)
+                cleanupTemporaryFiles()
                 throw UpdateError.invalidResponse
             }
             let shaText = String(data: shaData, encoding: .utf8) ?? ""
             let expectedHex = Self.parseSHA256Checksum(shaText)
-            let actualHex = try Self.computeSHA256(of: tempZipURL)
+            let tempZipURL = Self.tempZipURL
+            let actualHex = try await Task.detached(priority: .userInitiated) {
+                try Self.computeSHA256(of: tempZipURL)
+            }.value
+
             guard let expectedHex, actualHex == expectedHex else {
-                try? fileManager.removeItem(at: tempZipURL)
+                cleanupTemporaryFiles()
                 throw UpdateError.checksumMismatch(expected: expectedHex ?? "inválido", actual: actualHex)
             }
         }
 
-        try fileManager.createDirectory(at: extractDirURL, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: Self.extractDirURL, withIntermediateDirectories: true)
 
-        let dittoProcess = Process()
-        dittoProcess.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        dittoProcess.arguments = ["-xk", tempZipURL.path, extractDirURL.path]
+        let tempZipPath = Self.tempZipURL.path
+        let extractDirPath = Self.extractDirURL.path
+        let dittoError: String? = try await Task.detached(priority: .userInitiated) {
+            let dittoProcess = Process()
+            dittoProcess.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+            dittoProcess.arguments = ["-xk", tempZipPath, extractDirPath]
 
-        let errorPipe = Pipe()
-        dittoProcess.standardError = errorPipe
-        try dittoProcess.run()
-        dittoProcess.waitUntilExit()
+            let errorPipe = Pipe()
+            dittoProcess.standardError = errorPipe
+            try dittoProcess.run()
+            dittoProcess.waitUntilExit()
 
-        if dittoProcess.terminationStatus != 0 {
-            let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-            let errorText = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(dittoProcess.terminationStatus)"
-            try? fileManager.removeItem(at: tempZipURL)
-            try? fileManager.removeItem(at: extractDirURL)
-            throw UpdateError.extractionFailed(errorText)
+            if dittoProcess.terminationStatus != 0 {
+                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
+                return String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "exit \(dittoProcess.terminationStatus)"
+            }
+            return nil
+        }.value
+
+        if let dittoError {
+            cleanupTemporaryFiles()
+            throw UpdateError.extractionFailed(dittoError)
         }
 
-        guard let extractedAppURL = Self.findAppBundle(in: extractDirURL) else {
-            try? fileManager.removeItem(at: tempZipURL)
-            try? fileManager.removeItem(at: extractDirURL)
+        guard let extractedAppURL = Self.findAppBundle(in: Self.extractDirURL) else {
+            cleanupTemporaryFiles()
             throw UpdateError.appBundleNotFoundInArchive
         }
 
-        let shouldRelaunch = await MainActor.run {
-            confirmRelaunch()
-        }
-        guard shouldRelaunch else {
-            try? fileManager.removeItem(at: tempZipURL)
-            try? fileManager.removeItem(at: extractDirURL)
-            return
-        }
+        return extractedAppURL
+    }
 
+    /// Schedules replacement of the installed `.app` bundle, removes quarantine, cleans up `/tmp`, and terminates the app to relaunch.
+    public func applyPreparedUpdate(
+        extractedAppURL: URL,
+        beforeTerminate: @MainActor () -> Void
+    ) async throws {
         let targetURL: URL
         if Bundle.main.bundleURL.pathExtension == "app" {
             targetURL = Bundle.main.bundleURL
@@ -385,11 +397,11 @@ public final class UpdateManager: @unchecked Sendable {
         done
         rm -rf "\(targetURL.path)" && /usr/bin/ditto "\(extractedAppURL.path)" "\(targetURL.path)"
         /usr/bin/xattr -cr "\(targetURL.path)" 2>/dev/null || true
-        rm -rf "\(tempZipURL.path)" "\(extractDirURL.path)" /tmp/PivotDesk-update-*
+        rm -rf "\(Self.tempZipURL.path)" "\(Self.extractDirURL.path)" /tmp/PivotDesk-update-*
         open "\(targetURL.path)"
         """
 
-        try scriptContent.write(to: scriptURL, atomically: true, encoding: .utf8)
+        try scriptContent.write(to: Self.scriptURL, atomically: true, encoding: .utf8)
 
         await MainActor.run {
             beforeTerminate()
@@ -397,12 +409,29 @@ public final class UpdateManager: @unchecked Sendable {
 
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
-        launcher.arguments = [scriptURL.path]
+        launcher.arguments = [Self.scriptURL.path]
         try launcher.run()
 
         await MainActor.run {
             NSApp.terminate(nil)
         }
+    }
+
+    /// Downloads the release ZIP, validates SHA-256 when provided, extracts it, asks for relaunch confirmation, and schedules replacement.
+    public func downloadAndInstall(
+        release: ReleaseInfo,
+        confirmRelaunch: @MainActor () -> Bool = { true },
+        beforeTerminate: @MainActor () -> Void
+    ) async throws {
+        let extractedAppURL = try await prepareUpdate(release: release)
+        let shouldRelaunch = await MainActor.run {
+            confirmRelaunch()
+        }
+        guard shouldRelaunch else {
+            cleanupTemporaryFiles()
+            return
+        }
+        try await applyPreparedUpdate(extractedAppURL: extractedAppURL, beforeTerminate: beforeTerminate)
     }
 
     private static func findAppBundle(in directory: URL) -> URL? {
