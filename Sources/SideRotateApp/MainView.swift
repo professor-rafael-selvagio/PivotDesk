@@ -47,7 +47,7 @@ public struct MainView: View {
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
                 }
-                .help("Atualizar telas conectadas (⌘R)")
+                .help("Atualizar lista de telas conectadas — detecta o iPad via Sidecar e outros monitores (⌘R)")
             }
             ToolbarItem(placement: .automatic) {
                 Button {
@@ -63,7 +63,11 @@ public struct MainView: View {
                         }
                     }
                 }
-                .help(viewModel.availableUpdate != nil ? "Nova atualização disponível" : "Verificar atualizações")
+                .help(
+                    viewModel.availableUpdate != nil
+                        ? "Nova atualização do PivotDesk disponível — clique para baixar e instalar"
+                        : "Verificar atualizações do PivotDesk no GitHub"
+                )
             }
             ToolbarItem(placement: .automatic) {
                 statusBadge
@@ -377,11 +381,30 @@ public struct MainView: View {
                     badge
                 }
                 .buttonStyle(.plain)
-                .help("Clique para ver detalhes do erro")
+                .help(statusHelpText)
             } else {
                 badge
+                    .help(statusHelpText)
             }
         }
+    }
+
+    private var statusHelpText: String {
+        if viewModel.isBusy {
+            return viewModel.isRunning
+                ? "Encerrando a tela vertical e liberando os recursos"
+                : "Iniciando a tela vertical no monitor selecionado"
+        }
+        if viewModel.isRunning {
+            return "Tela vertical ativa e sendo exibida no iPad via Sidecar"
+        }
+        if viewModel.errorMessage != nil {
+            return "Ocorreu um erro — clique para ver os detalhes"
+        }
+        if viewModel.sidecarDisplay != nil || viewModel.selectedTargetDisplayID != nil {
+            return "Monitor detectado e pronto para iniciar a tela vertical"
+        }
+        return "Aguardando conexão do iPad via Apple Sidecar"
     }
 
     private var statusInfo: (title: String, color: Color) {
