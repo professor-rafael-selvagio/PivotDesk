@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Semantic version representation for PivotDesk releases.
@@ -392,16 +393,26 @@ public final class UpdateManager: @unchecked Sendable {
         let pid = ProcessInfo.processInfo.processIdentifier
         let scriptContent = """
         #!/bin/sh
+        attempts=0
         while kill -0 \(pid) 2>/dev/null; do
+            attempts=$((attempts + 1))
+            if [ "$attempts" -eq 10 ]; then
+                kill -TERM \(pid) 2>/dev/null || true
+            elif [ "$attempts" -ge 25 ]; then
+                kill -KILL \(pid) 2>/dev/null || true
+                break
+            fi
             sleep 0.2
         done
         rm -rf "\(targetURL.path)" && /usr/bin/ditto "\(extractedAppURL.path)" "\(targetURL.path)"
         /usr/bin/xattr -cr "\(targetURL.path)" 2>/dev/null || true
         rm -rf "\(Self.tempZipURL.path)" "\(Self.extractDirURL.path)" /tmp/PivotDesk-update-*
-        open "\(targetURL.path)"
+        sleep 0.3
+        /usr/bin/open "\(targetURL.path)"
         """
 
         try scriptContent.write(to: Self.scriptURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: Self.scriptURL.path)
 
         await MainActor.run {
             beforeTerminate()
@@ -409,11 +420,18 @@ public final class UpdateManager: @unchecked Sendable {
 
         let launcher = Process()
         launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
-        launcher.arguments = [Self.scriptURL.path]
+        launcher.arguments = [
+            "-c",
+            "/usr/bin/nohup /bin/sh \"\(Self.scriptURL.path)\" >/tmp/pivotdesk-update.log 2>&1 </dev/null &"
+        ]
         try launcher.run()
+
+        // Allow WindowServer a brief moment to finish tearing down the virtual display before exiting.
+        try? await Task.sleep(nanoseconds: 150_000_000)
 
         await MainActor.run {
             NSApp.terminate(nil)
+            Darwin.exit(0)
         }
     }
 

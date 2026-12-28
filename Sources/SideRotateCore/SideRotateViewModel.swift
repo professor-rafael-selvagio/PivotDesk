@@ -456,6 +456,7 @@ public final class SideRotateViewModel: ObservableObject {
         updateStatus = .installing
         do {
             try await updateManager.applyPreparedUpdate(extractedAppURL: extractedAppURL) { [weak self] in
+                self?.isShowingUpdateSheet = false
                 self?.cleanupForTermination()
             }
         } catch {
