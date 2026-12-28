@@ -42,7 +42,7 @@ public struct UpdateSheetView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Atualizações do PivotDesk")
                     .font(.headline)
-                Text("Versão Instalada: \(viewModel.appVersionText)")
+                Text("Versão Instalada: \(viewModel.appVersionText) · por Rafael Selvagio")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()

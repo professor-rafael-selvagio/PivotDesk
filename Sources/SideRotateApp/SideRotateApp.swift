@@ -54,7 +54,7 @@ struct SideRotateApp: App {
         }
         .windowStyle(.titleBar)
         .windowResizability(.contentSize)
-        .defaultSize(width: 460, height: 590)
+        .defaultSize(width: 460, height: 520)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button("Verificar Atualizações…") {

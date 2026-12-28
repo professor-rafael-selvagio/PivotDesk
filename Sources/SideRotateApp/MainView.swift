@@ -20,7 +20,6 @@ public struct MainView: View {
                 connectionSection
                 verticalDisplaySection
                 activitySection
-                aboutAndUpdatesSection
             }
             .formStyle(.grouped)
             .scrollDisabled(true)
@@ -44,10 +43,18 @@ public struct MainView: View {
         .toolbar {
             ToolbarItem(placement: .automatic) {
                 Button {
+                    viewModel.refreshDisplays()
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                }
+                .help("Atualizar telas conectadas (⌘R)")
+            }
+            ToolbarItem(placement: .automatic) {
+                Button {
                     viewModel.openUpdateModal()
                 } label: {
                     ZStack(alignment: .topTrailing) {
-                        Image(systemName: viewModel.availableUpdate != nil ? "arrow.down.circle" : "checkmark.seal")
+                        Image(systemName: "checkmark.seal")
                         if viewModel.availableUpdate != nil {
                             Circle()
                                 .fill(Color.accentColor)
@@ -60,14 +67,6 @@ public struct MainView: View {
             }
             ToolbarItem(placement: .automatic) {
                 statusBadge
-            }
-            ToolbarItem(placement: .automatic) {
-                Button {
-                    viewModel.refreshDisplays()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                }
-                .help("Atualizar telas conectadas (⌘R)")
             }
         }
     }
@@ -299,83 +298,6 @@ public struct MainView: View {
                 metricColumn(title: "GPU", value: String(format: "%.1f ms", viewModel.renderLatencyMs))
             }
             .padding(.vertical, 2)
-        }
-    }
-
-    private var aboutAndUpdatesSection: some View {
-        Section("Sobre & Atualizações") {
-            LabeledContent("Autor") {
-                Text("Rafael Selvagio")
-                    .foregroundStyle(.secondary)
-            }
-
-            LabeledContent("Versão \(viewModel.appVersionText)") {
-                switch viewModel.updateStatus {
-                case .idle:
-                    Button("Verificar…") {
-                        viewModel.openUpdateModal()
-                    }
-                    .controlSize(.small)
-                case .checking:
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Verificando…")
-                            .foregroundStyle(.secondary)
-                    }
-                case .upToDate:
-                    HStack(spacing: 6) {
-                        Text("Atualizado")
-                            .foregroundStyle(.green)
-                        Button("Verificar") {
-                            viewModel.openUpdateModal()
-                        }
-                        .controlSize(.small)
-                    }
-                case .updateAvailable(let release):
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Color.accentColor)
-                            .frame(width: 7, height: 7)
-                        Text("v\(release.version.stringValue) disponível")
-                            .foregroundStyle(Color.accentColor)
-                        Button("Atualizar…") {
-                            viewModel.openUpdateModal(triggerCheck: false)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                case .downloading:
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Baixando…")
-                            .foregroundStyle(.secondary)
-                    }
-                case .installing:
-                    HStack(spacing: 6) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text("Instalando…")
-                            .foregroundStyle(.secondary)
-                    }
-                case .failed:
-                    HStack(spacing: 6) {
-                        Text("Falha ao verificar")
-                            .foregroundStyle(.red)
-                        Button("Detalhes…") {
-                            viewModel.openUpdateModal()
-                        }
-                        .controlSize(.small)
-                    }
-                }
-            }
-
-            if viewModel.availableUpdate != nil {
-                Text("Nota: por usar assinatura ad-hoc, após atualizar pode ser necessário reautorizar Gravação de Tela.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
