@@ -22,6 +22,7 @@
         <a href="#recursos">Recursos</a>
         <a href="#arquitetura">Como funciona</a>
         <a href="#instalacao">Instalação</a>
+        <a href="#certificado">Certificado</a>
         <a href="#limitacoes">Transparência</a>
       </nav>
       <a class="btn btn-secondary" href="https://github.com/professor-rafael-selvagio/PivotDesk" target="_blank" rel="noopener noreferrer">
@@ -172,12 +173,70 @@
         </p>
 
         <div class="code-box">
-          <button type="button" class="copy-btn" id="copyInstallBtn">Copiar</button>
+          <button type="button" class="copy-btn" data-copy-target="installCode">Copiar</button>
           <pre id="installCode">git clone https://github.com/professor-rafael-selvagio/PivotDesk.git
 cd PivotDesk
 ./Scripts/package_app.sh
 ./Scripts/install_app.sh
 open /Applications/PivotDesk.app</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="certificado" class="section">
+      <div class="container">
+        <h2 class="section-title">Manual do Certificado Local (sem perder permissões)</h2>
+        <p class="section-desc">
+          Por padrão, builds sem certificado Apple usam assinatura <em>ad-hoc</em> (<code>-</code>), o que faz o macOS vincular a permissão de <strong>Gravação de Tela (TCC)</strong> ao hash do binário e pedir permissão novamente a cada atualização. Criando um certificado local fixo uma única vez, o macOS passa a preservar sua permissão entre atualizações.
+        </p>
+
+        <div class="manual-grid">
+          <article class="manual-step">
+            <span class="step-num">PASSO 01 · CRIAR CERTIFICADO</span>
+            <h3>Acesso às Chaves (Keychain Access)</h3>
+            <ol class="manual-list">
+              <li>Abra o app <strong>Acesso às Chaves</strong> no Mac.</li>
+              <li>No menu superior, clique em <strong>Acesso às Chaves → Assistente de Certificado → Criar um Certificado...</strong>.</li>
+              <li>Em <strong>Nome</strong>, digite exatamente <code>PivotDesk Signing</code>.</li>
+              <li>Em <strong>Tipo de Identidade</strong>, selecione <strong>Raiz Autoassinada</strong> (<em>Self-Signed Root</em>).</li>
+              <li>Em <strong>Tipo de Certificado</strong>, selecione <strong>Assinatura de Código</strong> (<em>Code Signing</em>) e clique em <strong>Criar</strong>.</li>
+            </ol>
+          </article>
+
+          <article class="manual-step">
+            <span class="step-num">PASSO 02 · CONFIAR NO CERTIFICADO</span>
+            <h3>Marcar como "Sempre Confiar"</h3>
+            <ol class="manual-list">
+              <li>No <strong>Acesso às Chaves</strong>, acesse <strong>login → Meus Certificados</strong>.</li>
+              <li>Dê dois cliques em <code>PivotDesk Signing</code>.</li>
+              <li>Expanda a seção <strong>Confiar</strong> (<em>Trust</em>).</li>
+              <li>Em <strong>Ao usar este certificado</strong>, escolha <strong>Sempre Confiar</strong> (<em>Always Trust</em>).</li>
+              <li>Feche a janela e informe a senha do Mac para salvar.</li>
+            </ol>
+          </article>
+
+          <article class="manual-step">
+            <span class="step-num">PASSO 03 · EMPACOTAR E INSTALAR</span>
+            <h3>Detecção Automática no Script</h3>
+            <p>
+              O script <code>./Scripts/package_app.sh</code> procura automaticamente por <code>PivotDesk Signing</code> no Keychain (com fallback para <code>-</code> caso não exista). Para usar outro nome de certificado, defina <code>CODESIGN_IDENTITY="Seu Certificado"</code> antes de executar.
+            </p>
+          </article>
+
+          <article class="manual-step">
+            <span class="step-num">PASSO 04 · VALIDAR ASSINATURA</span>
+            <h3>Conferir no Terminal</h3>
+            <div class="code-box">
+              <button type="button" class="copy-btn" data-copy-target="certVerifyCode">Copiar</button>
+              <pre id="certVerifyCode">security find-identity -v -p codesigning
+codesign -dvv /Applications/PivotDesk.app
+codesign -d -r- /Applications/PivotDesk.app</pre>
+            </div>
+          </article>
+        </div>
+
+        <div class="tip-banner">
+          <strong>Observação importante:</strong> na primeira troca de uma build <em>ad-hoc</em> antiga para uma assinada com <code>PivotDesk Signing</code>, o macOS solicitará a permissão de <strong>Gravação de Tela</strong> uma última vez. A partir daí, todas as atualizações seguintes assinadas com o mesmo certificado mantêm a permissão intacta. Para distribuição pública a outros Macs sem aviso do Gatekeeper, recomenda-se usar <em>Apple Developer ID Application</em> com notarização.
         </div>
       </div>
     </section>
@@ -247,18 +306,22 @@ open /Applications/PivotDesk.app</pre>
         });
       });
 
-      const copyBtn = document.getElementById("copyInstallBtn");
-      const installCode = document.getElementById("installCode");
-      copyBtn.addEventListener("click", async () => {
-        try {
-          await navigator.clipboard.writeText(installCode.textContent);
-          copyBtn.textContent = "Copiado!";
-          setTimeout(() => {
-            copyBtn.textContent = "Copiar";
-          }, 1600);
-        } catch (_) {
-          copyBtn.textContent = "Erro ao copiar";
-        }
+      const copyButtons = document.querySelectorAll(".copy-btn[data-copy-target]");
+      copyButtons.forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const targetId = btn.getAttribute("data-copy-target");
+          const codeElement = targetId ? document.getElementById(targetId) : null;
+          if (!codeElement) return;
+          try {
+            await navigator.clipboard.writeText(codeElement.textContent);
+            btn.textContent = "Copiado!";
+            setTimeout(() => {
+              btn.textContent = "Copiar";
+            }, 1600);
+          } catch (_) {
+            btn.textContent = "Erro ao copiar";
+          }
+        });
       });
     })();
   </script>

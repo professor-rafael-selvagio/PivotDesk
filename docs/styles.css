@@ -465,6 +465,58 @@ body {
   background: var(--bg-elevated-hover);
 }
 
+/* Certificate Manual */
+.manual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+}
+
+.manual-step {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 22px;
+}
+
+.manual-step h3 {
+  font-size: 1.05rem;
+  margin-bottom: 10px;
+}
+
+.manual-step p {
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+.manual-list {
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+.manual-step .code-box {
+  margin-top: 10px;
+  padding: 16px;
+}
+
+.tip-banner {
+  margin-top: 18px;
+  background: rgba(34, 211, 238, 0.08);
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  border-radius: var(--radius-md);
+  padding: 16px 20px;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+.tip-banner strong {
+  color: var(--text);
+}
+
 /* Notice Box */
 .notice-grid {
   display: grid;
@@ -525,6 +577,7 @@ body {
   .hero-grid,
   .grid-3,
   .pipeline-bar,
+  .manual-grid,
   .notice-grid {
     grid-template-columns: 1fr;
   }
